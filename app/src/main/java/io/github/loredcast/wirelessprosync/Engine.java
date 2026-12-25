@@ -25,9 +25,11 @@ import android.util.Log;
 
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -63,6 +65,9 @@ final class Engine {
     private static final String KEY_UNFINISHED = "unfinished";
     private static final long SPACE_MARGIN = 100L << 20;
     private static final int POLL_MS = 1000;
+    /** The storage of the case connects about two seconds after the rest of it. */
+    private static final int CASE_START_MS = 8000;
+    private static final int MAX_HISTORY = 40;
 
     private static Engine instance;
 
@@ -92,7 +97,14 @@ final class Engine {
     private final Set<String> askedToErase = new HashSet<>();
     private final Set<String> unselected = new HashSet<>();
     private List<Slot> slots = Collections.emptyList();
-    private int generation, visible;
+    /** Counts scans, so that a load that was overtaken by a newer one can tell. */
+    private volatile int generation;
+    private int visible;
+    /** When the case was plugged in, or 0 without a case. */
+    private long caseSince;
+    /** What happened on USB, for bug reports. */
+    private final Deque<String> history = new ArrayDeque<>();
+    private final long started = SystemClock.elapsedRealtime();
     private boolean polling;
 
     final Settings settings;
@@ -144,6 +156,7 @@ final class Engine {
                     if (erasing != null && !busy) findTransmitterToErase();
                     else scan(true);
                 } else if (d != null && d.getVendorId() == vendorId) {
+                    note((UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction()) ? "+ " : "- ") + describe(d));
                     if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction())) attached(d);
                     else detached(d);
                 }
@@ -151,6 +164,7 @@ final class Engine {
         };
         if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED);
         else app.registerReceiver(r, f);
+        for (UsbDevice d : usb.getDeviceList().values()) if (d.getVendorId() == vendorId) note("= " + describe(d));
     }
 
     /** Called by each activity while it is on screen. */
@@ -190,11 +204,15 @@ final class Engine {
             rodeSeen = true;
             caseSeen |= UsbLink.isCaseControl(d);
         }
+        if (!caseSeen) caseSince = 0;
+        else if (caseSince == 0) caseSince = SystemClock.elapsedRealtime();
         List<UsbDevice> withStorage = storageDevices();
         UsbDevice locked = null;
         for (UsbDevice d : withStorage) if (locked == null && !usb.hasPermission(d)) locked = d;
         player.close();
         generation++;
+        // Whatever is still being read is out of date. A device that does not answer would block for long.
+        abandonLinks();
         error = null;
         cards = Collections.emptyList();
         slots = Collections.emptyList();
@@ -211,21 +229,30 @@ final class Engine {
             int g = generation;
             io.execute(() -> load(withStorage, g));
         }
+        note(state.toString());
         changed();
     }
 
     /**
-     * The devices to read recordings from. A transmitter that was just docked also offers its own
-     * storage, but the case has taken over the card and every read of it runs into a timeout.
+     * The devices to read recordings from. With a case, only the case will do: a docked transmitter
+     * can offer a storage of its own, but that one hangs or comes without a file system.
      */
     private List<UsbDevice> storageDevices() {
         List<UsbDevice> all = new ArrayList<>(), cases = new ArrayList<>();
+        boolean docked = false;
         for (UsbDevice d : usb.getDeviceList().values()) {
-            if (d.getVendorId() != vendorId || UsbLink.storageInterface(d) == null) continue;
+            if (d.getVendorId() != vendorId) continue;
+            docked |= UsbLink.isCaseControl(d);
+            if (UsbLink.storageInterface(d) == null) continue;
             all.add(d);
             if (UsbLink.isCaseStorage(d)) cases.add(d);
         }
-        return cases.isEmpty() ? all : cases;
+        return docked || !cases.isEmpty() ? cases : all;
+    }
+
+    /** True while the storage of the case can still be expected to show up by itself. */
+    boolean caseStarting() {
+        return caseSince != 0 && SystemClock.elapsedRealtime() - caseSince < CASE_START_MS;
     }
 
     void retry() {
@@ -236,7 +263,7 @@ final class Engine {
 
     private void attached(UsbDevice d) {
         // The case brings several devices that have no storage; they are of no interest while listing.
-        boolean relevant = state == State.NO_DEVICE;
+        boolean relevant = state == State.NO_DEVICE || UsbLink.isCaseControl(d);
         for (UsbDevice s : storageDevices()) relevant |= s.getDeviceName().equals(d.getDeviceName());
         // Android shows its own access dialog on plugging in; do not add a second one.
         if (!relevant || busy) return;
@@ -261,6 +288,12 @@ final class Engine {
         Intent i = new Intent(ACTION_PERMISSION).setPackage(app.getPackageName());
         int mutable = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
         usb.requestPermission(d, PendingIntent.getBroadcast(app, 0, i, mutable));
+    }
+
+    private void abandonLinks() {
+        synchronized (links) {
+            for (UsbLink l : links) l.abandon();
+        }
     }
 
     private void closeLinks() {
@@ -292,7 +325,8 @@ final class Engine {
                 main.postDelayed(this, POLL_MS);
                 if (busy) return;
                 if (state == State.NO_DEVICE || state == State.STORAGE_OFF || state == State.CASE_STORAGE_OFF) {
-                    if (!storageDevices().isEmpty()) scan(true);
+                    if (!storageDevices().isEmpty()) scan(false);
+                    else if (state == State.CASE_STORAGE_OFF) changed();
                     return;
                 }
                 if (state != State.READY && state != State.CASE_EMPTY) return;
@@ -327,9 +361,12 @@ final class Engine {
         List<Slot> seen = new ArrayList<>();
         String problem = null;
         for (UsbDevice d : devices) {
+            if (g != generation) return;
             try {
                 UsbLink link = new UsbLink(usb, d);
                 links.add(link);
+                // A scan that started in between has not seen this link.
+                if (g != generation) link.abandon();
                 int last = Math.max(link.maxLun(), UsbLink.isCaseStorage(d) ? 1 : 0);
                 for (int lun = 0; lun <= last; lun++) {
                     try {
@@ -360,12 +397,14 @@ final class Engine {
             }
             state = !found.isEmpty() ? State.READY : p != null ? State.ERROR : State.CASE_EMPTY;
             error = p;
+            note(state + ", slots " + seen.size() + ", cards " + found.size() + (p == null ? "" : ", " + p));
             changed();
         });
     }
 
     /** @return null if the slot is empty */
     private Card readSlot(UsbLink link, int lun) throws IOException {
+        long start = SystemClock.elapsedRealtime();
         for (int attempt = 1; ; attempt++) {
             try {
                 return readCard(new ScsiDisk(link, lun));
@@ -373,7 +412,7 @@ final class Engine {
                 return null;
             } catch (IOException e) {
                 // A card that was docked just now can fail the first reads.
-                if (link.isClosed() || attempt >= 3) throw e;
+                if (link.isClosed() || attempt >= 3 || SystemClock.elapsedRealtime() - start > 10_000) throw e;
                 Log.i(TAG, "Slot " + lun + ", attempt " + attempt + ": " + e.getMessage());
                 SystemClock.sleep(700);
             }
@@ -436,16 +475,35 @@ final class Engine {
         if (message != null && messageBad) s.append("\nMessage: ").append(message);
         s.append("\nUSB devices:");
         for (UsbDevice d : usb.getDeviceList().values()) {
-            s.append(String.format(Locale.ROOT, "\n  %04x:%04x %s, USB %s, access %s, interfaces",
-                    d.getVendorId(), d.getProductId(), d.getProductName(), d.getVersion(),
-                    usb.hasPermission(d) ? "yes" : "no"));
-            for (int i = 0; i < d.getInterfaceCount(); i++) {
-                s.append(' ').append(d.getInterface(i).getInterfaceClass())
-                        .append('/').append(d.getInterface(i).getInterfaceSubclass());
-            }
+            s.append("\n  ").append(describe(d)).append(", ").append(d.getProductName())
+                    .append(usb.hasPermission(d) ? ", access" : ", no access");
         }
         for (Slot l : slots) s.append("\nSlot ").append(l.lun).append(l.filled ? ": card" : ": empty");
+        s.append("\nHistory:");
+        for (String h : history) s.append("\n  ").append(h);
+        return s.append("\n  ").append(clock()).append(" report").toString();
+    }
+
+    private static String describe(UsbDevice d) {
+        StringBuilder s = new StringBuilder(
+                String.format(Locale.ROOT, "%04x:%04x", d.getVendorId(), d.getProductId()));
+        for (int i = 0; i < d.getInterfaceCount(); i++) {
+            s.append(' ').append(d.getInterface(i).getInterfaceClass())
+                    .append('/').append(d.getInterface(i).getInterfaceSubclass());
+        }
         return s.toString();
+    }
+
+    private void note(String event) {
+        String last = history.peekLast();
+        if (last != null && last.endsWith(" " + event)) return;
+        if (history.size() >= MAX_HISTORY) history.removeFirst();
+        history.addLast(clock() + " " + event);
+    }
+
+    /** Seconds since the app started. */
+    private String clock() {
+        return String.format(Locale.ROOT, "%.1f", (SystemClock.elapsedRealtime() - started) / 1000.0);
     }
 
     String version() {

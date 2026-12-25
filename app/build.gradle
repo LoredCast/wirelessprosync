@@ -3,7 +3,7 @@ plugins {
 }
 
 // The release workflow checks that the tag matches this.
-def version = '0.1.0'
+def version = '0.1.1'
 def (major, minor, patch) = version.tokenize('.')*.toInteger()
 
 def keystore = providers.environmentVariable('KEYSTORE_FILE').orNull

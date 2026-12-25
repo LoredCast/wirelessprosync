@@ -238,10 +238,14 @@ public final class MainActivity extends Activity {
                 action = true;
                 break;
             case CASE_STORAGE_OFF:
-                message("The case hides its storage",
-                        "The phone sees the case, but not the storage inside. Try a plain USB-C charging cable "
-                                + "instead of the thick SuperSpeed cable, or turn the plug over. "
-                                + "You can also connect a transmitter directly.");
+                if (engine.caseStarting()) {
+                    message("Connecting to the case…", "");
+                    break;
+                }
+                message("The case's storage is missing",
+                        "The phone sees the case, but not the storage in it. Unplug it and plug it in again, "
+                                + "try the plug the other way round or another cable. "
+                                + "Connecting a transmitter without the case works too.");
                 break;
             case NEED_PERMISSION:
                 message("Allow USB access", "Android asks once before an app may read the recordings.");

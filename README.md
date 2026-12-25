@@ -18,8 +18,9 @@ automatically, add this repository to [Obtainium](https://github.com/ImranR98/Ob
 
 Plug a transmitter into the phone, allow USB access, and tap **Copy**.
 
-The charge case is experimental. Check that the receiver is in its own slot; if the transmitters do not
-appear, take them out and put them back in while the case is connected.
+The charge case is experimental: some phones do not detect its storage at all, and then only a direct
+connection works. Check that the receiver is in its own slot; if the transmitters do not appear, take them
+out and put them back in while the case is connected.
 
 ## Build
 

@@ -13,6 +13,8 @@ public final class ScsiDisk implements BlockDevice {
     private static final int CSW_SIGNATURE = 0x53425355;
     private static final int TIMEOUT_MS = 5000;
     private static final int ATTEMPTS = 4;
+    /** After this long there is no third attempt: the device is not going to answer. */
+    private static final long PATIENCE_NS = 10_000_000_000L;
     /** Bytes per READ(10), and per bulk transfer inside it. */
     private static final int MAX_READ = 64 * 1024;
     private static final int MAX_BULK = 32 * 1024;
@@ -147,6 +149,7 @@ public final class ScsiDisk implements BlockDevice {
     }
 
     private void commandLocked(byte[] cdb, byte[] data, int off, int len) throws IOException {
+        long start = System.nanoTime();
         for (int attempt = 1; ; attempt++) {
             try {
                 if (exchange(cdb, data, off, len)) return;
@@ -155,7 +158,8 @@ public final class ScsiDisk implements BlockDevice {
                         || cdb[0] != 0 && e.key == SENSE_NOT_READY)) throw new MediumChangedException();
                 if (e.key != SENSE_UNIT_ATTENTION || attempt >= ATTEMPTS) throw e;
             } catch (LinkException e) {
-                if (link.isClosed() || attempt >= ATTEMPTS) throw e;
+                if (link.isClosed() || attempt >= ATTEMPTS
+                        || attempt >= 2 && System.nanoTime() - start > PATIENCE_NS) throw e;
                 link.massStorageReset();
                 link.clearHalt(true);
                 link.clearHalt(false);

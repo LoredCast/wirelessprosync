@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1
+
+- With the charge case, only the storage of the case is read. Before, the app could hang for minutes on
+  a docked transmitter and then report a missing FAT32 file system.
+- A device that does not answer no longer blocks the app after the connection changes
+- The USB report lists what connected and disconnected, and when
+
+Known limit: some phones do not detect the storage of the charge case. Connect the transmitters directly then.
+
 ## 0.1.0
 
 First release.

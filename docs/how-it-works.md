@@ -19,8 +19,8 @@ not depend on Android mounting it:
 - Once, a transmitter docked before the case was connected only appeared after docking it again.
 - With a SuperSpeed cable, the storage connects over the SuperSpeed lanes, apart from everything else
   in the case, and asks for 896 mA. With a USB 2 cable it sits behind the hub in the case.
-- A docked transmitter briefly offers its own storage too. Reading it runs into timeouts, because the
-  case has taken over the card. The app ignores it.
+- A docked transmitter can offer its own storage too. Reading it runs into timeouts or finds no file
+  system, because the case has taken over the card. The app ignores it whenever a case is connected.
 
 ## Erasing
 
