@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The release workflow checks that the tag matches this.
+def version = '0.1.0'
+def (major, minor, patch) = version.tokenize('.')*.toInteger()
+
+def keystore = providers.environmentVariable('KEYSTORE_FILE').orNull
+
+android {
+    namespace 'io.github.loredcast.wirelessprosync'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+
+    defaultConfig {
+        applicationId 'io.github.loredcast.wirelessprosync'
+        minSdk 29
+        targetSdk 36
+        versionCode major * 10000 + minor * 100 + patch
+        versionName version
+    }
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile file(keystore)
+                storePassword providers.environmentVariable('KEYSTORE_PASSWORD').get()
+                keyAlias 'release'
+                keyPassword providers.environmentVariable('KEYSTORE_PASSWORD').get()
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            // Without the release key, sign with the local debug key so that the build can be installed.
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    dependenciesInfo {
+        includeInApk false
+    }
+}
+
+dependencies {
+    // The app itself has no dependencies.
+    testImplementation 'junit:junit:4.13.2'
+}

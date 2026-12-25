@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <integer name="usb_vendor_id">0x46F4</integer>
+</resources>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Any RØDE device (0x19F7) with a mass-storage interface: transmitter or charge case. -->
+    <usb-device vendor-id="6647" class="8" subclass="6" protocol="80" />
+</resources>
